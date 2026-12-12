@@ -7,6 +7,8 @@ on:
 
 permissions:
   contents: read
+  # Deleting the older VSIX artifacts.
+  actions: write
 
 jobs:
   build:
@@ -22,9 +24,27 @@ jobs:
       - name: Package extension
         run: npm run package
 
+      # The artifact storage quota is shared by the whole account: a full quota must not fail
+      # the run, and only the latest VSIX is kept.
       - name: Upload VSIX artifact
+        id: upload
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: paper-and-clay-vsix
           path: "*.vsix"
           if-no-files-found: error
+          retention-days: 14
+
+      - name: Keep only the latest VSIX artifact
+        if: steps.upload.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEEP: ${{ steps.upload.outputs.artifact-id }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?name=paper-and-clay-vsix&per_page=100" \
+            --jq ".artifacts[] | select(.id != $KEEP) | .id" |
+            while read -r id; do
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+            done
